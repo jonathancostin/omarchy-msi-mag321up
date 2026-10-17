@@ -1,5 +1,5 @@
 // MSI MAG321UP OLED bar widget + popup: brightness, contrast, volume,
-// sharpness, color preset (+ RGB gain in User), input source, power off.
+// sharpness, color preset (+ RGB gain in Custom), input source, power off.
 // Structure follows lnhdb/omarchy-benq-rd270q and the built-in monitor panel.
 import QtQuick
 import QtQuick.Controls
@@ -29,12 +29,12 @@ Panel {
   property int contrast: 0
   property int volume: 0
   property int sharpness: 0
-  property int preset: 0
+  property string preset: ""      // Model.PRESETS id, "" when the readback is unmapped
   property int red: 0
   property int green: 0
   property int blue: 0
   property int input: 0
-  readonly property bool userPreset: preset === Model.PRESET_USER
+  readonly property bool customPreset: preset === Model.PRESET_CUSTOM
 
   // Input switching blanks this screen, so the keyboard picks a chip first and
   // Enter commits. Power off takes two activations.
@@ -50,7 +50,7 @@ Panel {
   // Keyboard cursor: one entry per visible row.
   readonly property var rows: {
     var r = ["brightness", "contrast", "volume", "sharpness", "preset"]
-    if (userPreset) r.push("red", "green", "blue")
+    if (customPreset) r.push("red", "green", "blue")
     r.push("input", "power")
     return r
   }
@@ -90,7 +90,9 @@ Panel {
   function setRed(v)        { red = Model.clamp(v, 0, 100); write(Model.VCP.red, red) }
   function setGreen(v)      { green = Model.clamp(v, 0, 100); write(Model.VCP.green, green) }
   function setBlue(v)       { blue = Model.clamp(v, 0, 100); write(Model.VCP.blue, blue) }
-  function setPreset(v)     { if (v === preset) return; preset = v; write(Model.VCP.preset, v) }
+  // Always written, even when it matches: 0x14 only echoes DDC writes, so the
+  // OSD may have moved since.
+  function setPreset(id)    { var code = Model.presetWrite(id); if (code < 0) return; preset = id; write(Model.VCP.preset, code) }
   function setInput(v)      { inputCursor = v; if (v === input) return; input = v; write(Model.VCP.input, v) }
   function powerOff()       { powerArmed = false; write(Model.VCP.power, Model.POWER_OFF) }
   function pressPower()     { if (powerArmed) powerOff(); else powerArmed = true }
@@ -121,7 +123,7 @@ Panel {
     if (take(V.contrast)) contrast = s[V.contrast]
     if (take(V.volume)) volume = s[V.volume]
     if (take(V.sharpness)) sharpness = s[V.sharpness]
-    if (take(V.preset)) preset = s[V.preset]
+    if (take(V.preset)) preset = Model.presetFromRead(s[V.preset])
     if (take(V.red)) red = s[V.red]
     if (take(V.green)) green = s[V.green]
     if (take(V.blue)) blue = s[V.blue]
@@ -176,11 +178,11 @@ Panel {
       case "blue": setBlue(n); break
       case "preset":
         var p = Model.resolve(Model.PRESETS, value)
-        if (p < 0) return "unknown preset " + value
+        if (p === null) return "unknown preset " + value
         setPreset(p); break
       case "input":
         var i = Model.resolve(Model.INPUTS, value)
-        if (i < 0) return "unknown input " + value
+        if (i === null) return "unknown input " + value
         setInput(i); break
       case "power":
         if (value !== "off") return "power accepts only off"
@@ -356,19 +358,19 @@ Panel {
             onPicked: function(v) { root.setPreset(v) }
           }
           SliderRow {
-            visible: root.userPreset
+            visible: root.customPreset
             row: "red"; icon: "󰈊"; label: "RED GAIN"
             value: root.red
             onPicked: function(v) { root.setRed(v) }
           }
           SliderRow {
-            visible: root.userPreset
+            visible: root.customPreset
             row: "green"; icon: "󰈊"; label: "GREEN GAIN"
             value: root.green
             onPicked: function(v) { root.setGreen(v) }
           }
           SliderRow {
-            visible: root.userPreset
+            visible: root.customPreset
             row: "blue"; icon: "󰈊"; label: "BLUE GAIN"
             value: root.blue
             onPicked: function(v) { root.setBlue(v) }
@@ -485,9 +487,9 @@ Panel {
     property string label
     property var options: []
     property int columns: 4
-    property int value: 0
-    property int cursorValue: 0
-    signal picked(int v)
+    property var value
+    property var cursorValue
+    signal picked(var v)
 
     width: parent ? parent.width : 0
     spacing: Style.space(6)

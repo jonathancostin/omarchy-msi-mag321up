@@ -19,18 +19,38 @@ var READ_CODES = [VCP.brightness, VCP.contrast, VCP.preset, VCP.red, VCP.green,
                   VCP.blue, VCP.input, VCP.volume, VCP.sharpness]
 
 var POWER_OFF = 0x05
-var PRESET_USER = 0x0b
 
-// Values the MAG321UP OLED lists in its capabilities string.
+// The MAG321UP's 0x14 doesn't follow MCCS. Each written code puts the OSD's
+// Color Temperature on a different setting than its MCCS name, and reading it
+// back returns a third code. Mapped on firmware 0.1 by writing each code and
+// reading both the OSD (by eye) and `getvcp 14`:
+//   write 0x01 -> OSD Customization, read 0x0b
+//   write 0x04 -> OSD Warm,          read 0x08
+//   write 0x05 -> OSD Normal,        read 0x06
+//   write 0x06 -> OSD Cool,          read 0xff
+//   write 0x08 -> OSD Cool,          read 0x05
+//   write 0x0b -> OSD Customization, read 0x01
+// 0x02 and the unlisted codes were ignored. The OSD's sRGB has no known code.
 var PRESETS = [
-  { value: 0x01, label: "sRGB" },
-  { value: 0x02, label: "Native" },
-  { value: 0x04, label: "5000K" },
-  { value: 0x05, label: "6500K" },
-  { value: 0x06, label: "7500K" },
-  { value: 0x08, label: "9300K" },
-  { value: PRESET_USER, label: "User" }
+  { value: "cool", label: "Cool", write: 0x06, reads: [0xff, 0x05] },
+  { value: "normal", label: "Normal", write: 0x05, reads: [0x06] },
+  { value: "warm", label: "Warm", write: 0x04, reads: [0x08] },
+  { value: "custom", label: "Custom", write: 0x0b, reads: [0x01, 0x0b] }
 ]
+var PRESET_CUSTOM = "custom"
+
+// Preset id for a `getvcp 14` value, or "" when it matches none.
+function presetFromRead(code) {
+  for (var i = 0; i < PRESETS.length; i++)
+    if (PRESETS[i].reads.indexOf(code) >= 0) return PRESETS[i].value
+  return ""
+}
+
+function presetWrite(id) {
+  for (var i = 0; i < PRESETS.length; i++)
+    if (PRESETS[i].value === id) return PRESETS[i].write
+  return -1
+}
 
 var INPUTS = [
   { value: 0x0f, label: "DP-1" },
@@ -104,7 +124,7 @@ function pickBus(displays) {
 function labelFor(options, value) {
   for (var i = 0; i < options.length; i++)
     if (options[i].value === value) return options[i].label
-  return hex(value)
+  return typeof value === "number" ? hex(value) : "Unknown"
 }
 
 // Steps through options from the current value, stopping at either end. An
@@ -116,15 +136,16 @@ function step(options, value, d) {
   return options[Math.max(0, Math.min(options.length - 1, i + d))].value
 }
 
-// Resolves an IPC argument to an option value: a label ("6500k", "hdmi-2",
-// "HDMI2") or a number ("0x12", "18"). Returns -1 when nothing matches.
+// Resolves an IPC argument to an option value: a label ("warm", "hdmi-2",
+// "HDMI2") or a numeric option value ("0x12", "18"). Returns null when
+// nothing matches.
 function resolve(options, name) {
   var key = String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "")
   for (var i = 0; i < options.length; i++)
     if (options[i].label.toLowerCase().replace(/[^a-z0-9]/g, "") === key) return options[i].value
   var n = /^0x[0-9a-f]+$/i.test(String(name)) ? parseInt(name, 16) : parseInt(name, 10)
   for (var j = 0; j < options.length; j++) if (options[j].value === n) return n
-  return -1
+  return null
 }
 
 // Coalescing queue: one pending value per code. Setting a code again replaces
@@ -147,8 +168,9 @@ function takeNext(pending) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { VCP: VCP, READ_CODES: READ_CODES, POWER_OFF: POWER_OFF, PRESET_USER: PRESET_USER,
-                     PRESETS: PRESETS, INPUTS: INPUTS, clamp: clamp, hex: hex, readArgs: readArgs,
+  module.exports = { VCP: VCP, READ_CODES: READ_CODES, POWER_OFF: POWER_OFF, PRESETS: PRESETS,
+                     PRESET_CUSTOM: PRESET_CUSTOM, presetFromRead: presetFromRead, presetWrite: presetWrite,
+                     INPUTS: INPUTS, clamp: clamp, hex: hex, readArgs: readArgs,
                      parseBrief: parseBrief, parseDetect: parseDetect, pickBus: pickBus,
                      labelFor: labelFor, step: step, resolve: resolve, enqueue: enqueue, takeNext: takeNext }
 }

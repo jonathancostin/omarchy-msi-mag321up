@@ -42,20 +42,29 @@ VCP 87 C 0 5
 a.deepStrictEqual(M.parseBrief('VCP 62 ERR\nVCP 10 C 5 100\n'), { 0x10: 5 }, 'errored code is skipped')
 a.deepStrictEqual(M.readArgs(), ['10', '12', '14', '16', '18', '1a', '60', '62', '87'])
 
-a.strictEqual(M.step(M.PRESETS, 0x01, -1), 0x01, 'stops at first')
-a.strictEqual(M.step(M.PRESETS, 0x08, 1), M.PRESET_USER, 'skips gaps in codes')
-a.strictEqual(M.step(M.PRESETS, M.PRESET_USER, 1), M.PRESET_USER, 'stops at last')
-a.strictEqual(M.step(M.INPUTS, 0x99, 1), 0x0f, 'unknown lands on first')
+a.strictEqual(M.step(M.PRESETS, 'cool', -1), 'cool', 'stops at first')
+a.strictEqual(M.step(M.PRESETS, 'warm', 1), 'custom')
+a.strictEqual(M.step(M.PRESETS, 'custom', 1), 'custom', 'stops at last')
+a.strictEqual(M.step(M.PRESETS, '', 1), 'cool', 'unknown preset lands on first')
+a.strictEqual(M.step(M.INPUTS, 0x99, 1), 0x0f, 'unknown input lands on first')
+
+// Write and read codes observed on the MAG321UP (see Model.js).
+a.deepStrictEqual(['cool', 'normal', 'warm', 'custom'].map(M.presetWrite), [0x06, 0x05, 0x04, 0x0b])
+a.deepStrictEqual([0xff, 0x05, 0x06, 0x08, 0x01, 0x0b].map(M.presetFromRead),
+                  ['cool', 'cool', 'normal', 'warm', 'custom', 'custom'])
+a.strictEqual(M.presetFromRead(0x02), '', 'unmapped read')
+a.strictEqual(M.presetWrite('srgb'), -1)
 
 a.strictEqual(M.resolve(M.INPUTS, 'hdmi2'), 0x12)
 a.strictEqual(M.resolve(M.INPUTS, 'DP-1'), 0x0f)
 a.strictEqual(M.resolve(M.INPUTS, '0x11'), 0x11)
-a.strictEqual(M.resolve(M.PRESETS, '6500k'), 0x05)
-a.strictEqual(M.resolve(M.PRESETS, 'user'), M.PRESET_USER)
-a.strictEqual(M.resolve(M.PRESETS, '3'), -1, 'code the monitor does not list')
-a.strictEqual(M.resolve(M.INPUTS, 'usb-c'), -1)
+a.strictEqual(M.resolve(M.INPUTS, 'usb-c'), null)
+a.strictEqual(M.resolve(M.PRESETS, 'Warm'), 'warm')
+a.strictEqual(M.resolve(M.PRESETS, 'srgb'), null)
+a.strictEqual(M.resolve(M.PRESETS, '6'), null, 'raw codes are not preset names')
 a.strictEqual(M.labelFor(M.INPUTS, 0x12), 'HDMI-2')
-a.strictEqual(M.labelFor(M.PRESETS, 0x03), '0x03')
+a.strictEqual(M.labelFor(M.INPUTS, 0x13), '0x13')
+a.strictEqual(M.labelFor(M.PRESETS, ''), 'Unknown')
 
 let q = M.enqueue({}, 0x10, 40)
 q = M.enqueue(q, 0x12, 60)

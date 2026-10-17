@@ -6,7 +6,7 @@ An Omarchy bar widget for the MSI MAG321UP OLED, using DDC/CI. Click the monitor
 - **Contrast**, 0 to 100.
 - **Speaker volume**, 0 to 100.
 - **Sharpness**, 0 to 5.
-- **Color preset**: sRGB, Native, 5000K, 6500K, 7500K, 9300K or User. Picking **User** shows red, green and blue gain sliders.
+- **Color preset**: Cool, Normal, Warm or Custom, the same names the OSD's Color Temperature menu uses. Picking **Custom** shows red, green and blue gain sliders.
 - **Input source**: DP-1, DP-2, HDMI-1 or HDMI-2.
 - **Turn off display**: press once to arm it, then again within four seconds.
 
@@ -15,6 +15,11 @@ Keyboard: `j`/`k` move between rows and `h`/`l` adjust. On the input row, `h`/`l
 ## What it can't do
 
 MSI's own features, such as picture modes, OLED Care, HDR and Night Vision, aren't available over DDC/CI. The MAG321UP rejects the manufacturer codes (`0xFD`, `0xFF`), so this plugin only has the standard MCCS controls listed above.
+
+The color preset code (`0x14`) doesn't follow the MCCS standard on this monitor. Each written value selects a different OSD setting than its standard name suggests, and reading it back returns yet another code. The plugin uses a map built by writing each code and checking the OSD by eye. Two consequences:
+
+- The OSD's **sRGB** setting has no known DDC code, so the plugin doesn't offer it.
+- The readback seems to reflect only the last DDC write. If you change the preset with the monitor's buttons, the popup may show the old one until you pick a preset in the popup.
 
 ## Requirements
 
@@ -58,7 +63,7 @@ The popup's controls are also available over IPC:
 ```sh
 quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor state
 quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set brightness 40
-quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set preset 6500k
+quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set preset warm
 quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set input hdmi-1
 quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set power off
 ```
@@ -67,7 +72,7 @@ The names you can set are `brightness`, `contrast`, `volume`, `sharpness`, `red`
 
 ## Other MSI monitors
 
-This plugin has only been tested on the MAG321UP OLED. Brightness, contrast and volume are standard codes and should work on most MSI monitors. The preset and input lists match what the MAG321UP reports, so other models may list different values. If you try another model, please open an issue and say whether it worked.
+This plugin has only been tested on the MAG321UP OLED. Brightness, contrast and volume are standard codes and should work on most MSI monitors. The color preset map is specific to the MAG321UP's firmware and is probably wrong for other models. If you try another model, please open an issue and say whether it worked.
 
 ## Development
 
