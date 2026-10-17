@@ -1,5 +1,7 @@
 # MSI MAG321UP OLED for Omarchy
 
+![The plugin's popup](preview.png)
+
 An Omarchy bar widget for the MSI MAG321UP OLED, using DDC/CI. Click the monitor icon in the bar to open its popup.
 
 - **Brightness**, 0 to 100. You can also scroll on the bar icon.
@@ -80,6 +82,8 @@ This plugin has only been tested on the MAG321UP OLED. Brightness, contrast and 
 node tests/model.test.js
 omarchy plugin validate .
 ```
+
+Edits to `Model.js` don't hot-reload. After `omarchy plugin update jonathancostin.msi-mag321up`, run `omarchy-restart-shell`.
 
 ## License
 
