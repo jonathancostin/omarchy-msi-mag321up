@@ -1,0 +1,81 @@
+# MSI MAG321UP OLED for Omarchy
+
+An Omarchy bar widget for the MSI MAG321UP OLED, using DDC/CI. Click the monitor icon in the bar to open its popup.
+
+- **Brightness**, 0 to 100. You can also scroll on the bar icon.
+- **Contrast**, 0 to 100.
+- **Speaker volume**, 0 to 100.
+- **Sharpness**, 0 to 5.
+- **Color preset**: sRGB, Native, 5000K, 6500K, 7500K, 9300K or User. Picking **User** shows red, green and blue gain sliders.
+- **Input source**: DP-1, DP-2, HDMI-1 or HDMI-2.
+- **Turn off display**: press once to arm it, then again within four seconds.
+
+Keyboard: `j`/`k` move between rows and `h`/`l` adjust. On the input row, `h`/`l` choose an input and Enter switches to it. On the power row, press Enter twice.
+
+## What it can't do
+
+MSI's own features, such as picture modes, OLED Care, HDR and Night Vision, aren't available over DDC/CI. The MAG321UP rejects the manufacturer codes (`0xFD`, `0xFF`), so this plugin only has the standard MCCS controls listed above.
+
+## Requirements
+
+- Omarchy 4, which includes `ddcutil`.
+- DDC/CI turned on in the monitor's on-screen menu.
+
+If `ddcutil detect` lists your monitor, you're ready. If the command is missing, run `omarchy pkg add ddcutil`.
+
+## Install
+
+```sh
+omarchy plugin add https://github.com/jonathancostin/omarchy-msi-mag321up --enable
+```
+
+To update to the latest version:
+
+```sh
+omarchy plugin update jonathancostin.msi-mag321up
+```
+
+To remove it:
+
+```sh
+omarchy plugin remove jonathancostin.msi-mag321up
+```
+
+## Pick the monitor
+
+The plugin looks for a MAG321UP on its own. If there isn't one, it uses the first MSI monitor it finds. To use a specific I2C bus, add `bus` to the widget's entry in `~/.config/omarchy/shell.json`:
+
+```json
+{ "id": "jonathancostin.msi-mag321up", "bus": "4" }
+```
+
+`ddcutil detect --brief` shows the bus number in the `I2C bus: /dev/i2c-N` line.
+
+## Scripting
+
+The popup's controls are also available over IPC:
+
+```sh
+quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor state
+quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set brightness 40
+quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set preset 6500k
+quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set input hdmi-1
+quickshell -p $OMARCHY_PATH/shell ipc call jonathancostin.msi-mag321up.monitor set power off
+```
+
+The names you can set are `brightness`, `contrast`, `volume`, `sharpness`, `red`, `green`, `blue`, `preset`, `input` and `power`.
+
+## Other MSI monitors
+
+This plugin has only been tested on the MAG321UP OLED. Brightness, contrast and volume are standard codes and should work on most MSI monitors. The preset and input lists match what the MAG321UP reports, so other models may list different values. If you try another model, please open an issue and say whether it worked.
+
+## Development
+
+```sh
+node tests/model.test.js
+omarchy plugin validate .
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
