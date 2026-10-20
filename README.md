@@ -4,6 +4,8 @@
 
 An Omarchy bar widget for the MSI MAG321UP OLED, using DDC/CI. Click the monitor icon in the bar to open its popup.
 
+Status: private repository, version 0.1.0, tested only on the MAG321UP OLED.
+
 - **Brightness**, 0 to 100. You can also scroll on the bar icon.
 - **Contrast**, 0 to 100.
 - **Speaker volume**, 0 to 100.
@@ -32,9 +34,23 @@ If `ddcutil detect` lists your monitor, you're ready. If the command is missing,
 
 ## Install
 
+This repository is private. Installing it needs a GitHub account with access to `jonathancostin/omarchy-msi-mag321up`.
+
+`omarchy plugin add` runs `git clone` without prompting for credentials (no terminal password prompt, SSH in batch mode), so a plain HTTPS URL fails for a private repo unless git already has credentials. Use the SSH URL, with a key on your GitHub account loaded in your SSH agent:
+
 ```sh
-omarchy plugin add https://github.com/jonathancostin/omarchy-msi-mag321up --enable
+omarchy plugin add git@github.com:jonathancostin/omarchy-msi-mag321up.git --enable
 ```
+
+Or, if you use the GitHub CLI, let it supply git credentials for HTTPS first:
+
+```sh
+gh auth login
+gh auth setup-git
+omarchy plugin add https://github.com/jonathancostin/omarchy-msi-mag321up.git --enable
+```
+
+The plugin installs to `~/.config/omarchy/plugins/jonathancostin.msi-mag321up`. Updates fetch from the same URL, so they need the same access.
 
 To update to the latest version:
 
@@ -78,12 +94,33 @@ This plugin has only been tested on the MAG321UP OLED. Brightness, contrast and 
 
 ## Development
 
+Clone the repository (private; needs access):
+
+```sh
+gh repo clone jonathancostin/omarchy-msi-mag321up
+# or
+git clone git@github.com:jonathancostin/omarchy-msi-mag321up.git
+```
+
+Then, from the checkout:
+
 ```sh
 node tests/model.test.js
 omarchy plugin validate .
 ```
 
 Edits to `Model.js` don't hot-reload. After `omarchy plugin update jonathancostin.msi-mag321up`, run `omarchy-restart-shell`.
+
+## Layout
+
+```text
+manifest.json         plugin manifest (id jonathancostin.msi-mag321up, kind bar-widget)
+MsiPanel.qml          bar widget and popup (entry point)
+Model.js              DDC model and color preset map
+tests/model.test.js   node tests
+preview.png           screenshot used above
+LICENSE
+```
 
 ## License
 
