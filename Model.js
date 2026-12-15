@@ -14,7 +14,7 @@ var VCP = {
   power: 0xd6
 }
 
-// Codes `getvcp` reads on every refresh. 0xD6 is write-only on the MAG321UP.
+// Codes `getvcp` reads on every full refresh. 0xD6 is write-only on the MAG321UP.
 var READ_CODES = [VCP.brightness, VCP.contrast, VCP.preset, VCP.red, VCP.green,
                   VCP.blue, VCP.input, VCP.volume, VCP.sharpness]
 
@@ -52,12 +52,27 @@ function presetWrite(id) {
   return -1
 }
 
+// Only HDMI-2 (0x12) has been witnessed on the MAG321UP. 0x10 is left as its
+// raw code until the user opts in to the Type-C mapping after checking the OSD.
 var INPUTS = [
-  { value: 0x0f, label: "DP-1" },
-  { value: 0x10, label: "DP-2" },
+  { value: 0x0f, label: "DP" },
+  { value: 0x10, label: "0x10" },
   { value: 0x11, label: "HDMI-1" },
   { value: 0x12, label: "HDMI-2" }
 ]
+
+// Type-C code explicitly confirmed by the user ("0x10" or "0x0f"), with the
+// other low input code shown as DP. An empty or unknown value keeps INPUTS.
+function inputsFor(typeCCode) {
+  if (typeCCode !== "0x10" && typeCCode !== "0x0f") return INPUTS
+  var usbc = typeCCode === "0x10" ? 0x10 : 0x0f
+  return [
+    { value: 0x0f, label: usbc === 0x0f ? "USB-C" : "DP" },
+    { value: 0x10, label: usbc === 0x10 ? "USB-C" : "DP" },
+    { value: 0x11, label: "HDMI-1" },
+    { value: 0x12, label: "HDMI-2" }
+  ]
+}
 
 function clamp(v, lo, hi) {
   var n = Math.round(Number(v))
@@ -69,8 +84,27 @@ function hex(code) {
   return "0x" + ("0" + Number(code).toString(16)).slice(-2)
 }
 
-function readArgs() {
+function readArgs(brightnessOnly) {
+  if (brightnessOnly) return [("0" + VCP.brightness.toString(16)).slice(-2)]
   return READ_CODES.map(function(c) { return ("0" + c.toString(16)).slice(-2) })
+}
+
+// Strict whole decimal in 0..max, or null. Rejects hex, signs, fractions,
+// whitespace, prefixes and trailing garbage.
+function parseLevel(value, max) {
+  if (typeof value !== "string" && typeof value !== "number") return null
+  var cap = Number(max)
+  if (!Number.isSafeInteger(cap) || cap < 0) return null
+  var s = String(value)
+  if (!/^[0-9]+$/.test(s)) return null
+  var n = Number(s)
+  if (!Number.isSafeInteger(n) || n < 0 || n > cap) return null
+  return n
+}
+
+function parseByte(token) {
+  if (typeof token !== "string" || !/^x[0-9a-f]{1,2}$/i.test(token)) return null
+  return parseInt(token.slice(1), 16)
 }
 
 // Parses `ddcutil --brief getvcp ...` into {code: current}. The MAG321UP answers:
@@ -83,13 +117,21 @@ function parseBrief(text) {
   for (var i = 0; i < lines.length; i++) {
     var f = lines[i].trim().split(/\s+/)
     if (f[0] !== "VCP" || f.length < 4) continue
+    if (!/^[0-9a-f]{1,2}$/i.test(f[1])) continue
     var code = parseInt(f[1], 16)
-    var v = NaN
-    if (f[2] === "C") v = parseInt(f[3], 10)
-    else if (f[2] === "SNC") v = parseInt(f[3].replace(/^x/, ""), 16)
-    else if (f[2] === "CNC" && f.length >= 7)
-      v = parseInt(f[5].replace(/^x/, ""), 16) * 256 + parseInt(f[6].replace(/^x/, ""), 16)
-    if (isFinite(code) && isFinite(v)) out[code] = v
+    var v = null
+    if (f[2] === "C" && f.length >= 5) {
+      var max = parseLevel(f[4], 65535)
+      if (max !== null) v = parseLevel(f[3], max)
+    } else if (f[2] === "SNC") {
+      v = parseByte(f[3])
+    } else if (f[2] === "CNC" && f.length >= 7) {
+      var mh = parseByte(f[3]), ml = parseByte(f[4])
+      var sh = parseByte(f[5]), sl = parseByte(f[6])
+      if (mh !== null && ml !== null && sh !== null && sl !== null)
+        v = sh * 256 + sl
+    }
+    if (v !== null) out[code] = v
   }
   return out
 }
@@ -112,12 +154,12 @@ function parseDetect(text) {
   return out
 }
 
-// Picks the bus to talk to: the MAG321UP first, then any MSI display, else "".
+// Picks the bus to talk to: an exact MSI MAG321UP OLED or MAG321UP, else "".
 function pickBus(displays) {
   for (var i = 0; i < displays.length; i++)
-    if (/MAG321UP/i.test(displays[i].model)) return displays[i].bus
-  for (var j = 0; j < displays.length; j++)
-    if (displays[j].mfg === "MSI") return displays[j].bus
+    if (displays[i].mfg === "MSI" &&
+        (displays[i].model === "MAG321UP OLED" || displays[i].model === "MAG321UP"))
+      return displays[i].bus
   return ""
 }
 
@@ -137,14 +179,31 @@ function step(options, value, d) {
 }
 
 // Resolves an IPC argument to an option value: a label ("warm", "hdmi-2",
-// "HDMI2") or a numeric option value ("0x12", "18"). Returns null when
-// nothing matches.
+// "HDMI2"), legacy input names ("DP-1", "DP-2") by code, or an exact numeric
+// option value ("0x12", "18"). Returns null when nothing matches.
 function resolve(options, name) {
-  var key = String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "")
-  for (var i = 0; i < options.length; i++)
-    if (options[i].label.toLowerCase().replace(/[^a-z0-9]/g, "") === key) return options[i].value
-  var n = /^0x[0-9a-f]+$/i.test(String(name)) ? parseInt(name, 16) : parseInt(name, 10)
-  for (var j = 0; j < options.length; j++) if (options[j].value === n) return n
+  if (typeof name !== "string" && typeof name !== "number") return null
+  var text = String(name)
+  if (text === "") return null
+  var lower = text.toLowerCase()
+  var labelSyntax = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(text)
+  for (var i = 0; i < options.length; i++) {
+    var label = String(options[i].label).toLowerCase()
+    if (lower === label) return options[i].value
+    if (labelSyntax && /^[a-z0-9]+$/.test(lower) && lower === label.replace(/-/g, ""))
+      return options[i].value
+  }
+  var legacy = /^dp-?1$/i.test(text) ? 0x0f : /^dp-?2$/i.test(text) ? 0x10 : -1
+  if (legacy >= 0) {
+    for (var j = 0; j < options.length; j++)
+      if (options[j].value === legacy) return legacy
+    return null
+  }
+  var n = null
+  if (/^0x[0-9a-f]+$/i.test(text)) n = parseInt(text.slice(2), 16)
+  else if (/^[0-9]+$/.test(text)) n = parseInt(text, 10)
+  if (n === null || !Number.isSafeInteger(n)) return null
+  for (var k = 0; k < options.length; k++) if (options[k].value === n) return n
   return null
 }
 
@@ -167,10 +226,35 @@ function takeNext(pending) {
   return null
 }
 
+// Returns a validated profile with only its whitelisted fields, or null.
+// Day and evening have no RGB; custom keeps RGB only for the custom preset.
+function profile(name, custom) {
+  if (name === "day") return { brightness: 70, contrast: 70, preset: "normal" }
+  if (name === "evening") return { brightness: 30, contrast: 70, preset: "warm" }
+  if (name !== "custom") return null
+  if (!custom || typeof custom !== "object" || Array.isArray(custom)) return null
+  var brightness = parseLevel(custom.brightness, 100)
+  var contrast = parseLevel(custom.contrast, 100)
+  if (brightness === null || contrast === null) return null
+  if (typeof custom.preset !== "string" || presetWrite(custom.preset) < 0) return null
+  var out = { brightness: brightness, contrast: contrast, preset: custom.preset }
+  if (custom.preset === PRESET_CUSTOM) {
+    var red = parseLevel(custom.red, 100)
+    var green = parseLevel(custom.green, 100)
+    var blue = parseLevel(custom.blue, 100)
+    if (red === null || green === null || blue === null) return null
+    out.red = red
+    out.green = green
+    out.blue = blue
+  }
+  return out
+}
+
 if (typeof module !== "undefined") {
   module.exports = { VCP: VCP, READ_CODES: READ_CODES, POWER_OFF: POWER_OFF, PRESETS: PRESETS,
                      PRESET_CUSTOM: PRESET_CUSTOM, presetFromRead: presetFromRead, presetWrite: presetWrite,
-                     INPUTS: INPUTS, clamp: clamp, hex: hex, readArgs: readArgs,
-                     parseBrief: parseBrief, parseDetect: parseDetect, pickBus: pickBus,
-                     labelFor: labelFor, step: step, resolve: resolve, enqueue: enqueue, takeNext: takeNext }
+                     INPUTS: INPUTS, inputsFor: inputsFor, clamp: clamp, hex: hex,
+                     readArgs: readArgs, parseLevel: parseLevel, parseBrief: parseBrief,
+                     parseDetect: parseDetect, pickBus: pickBus, labelFor: labelFor, step: step,
+                     resolve: resolve, profile: profile, enqueue: enqueue, takeNext: takeNext }
 }
