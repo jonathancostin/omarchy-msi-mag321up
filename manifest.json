@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "id": "jonathancostin.msi-mag321up",
   "name": "MSI MAG321UP OLED",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Jonathan Costin",
-  "description": "MSI MAG321UP OLED DDC/CI controls: brightness, contrast, volume, sharpness, color preset, RGB gain, input source, power off",
+  "description": "MSI MAG321UP OLED DDC/CI controls: brightness, contrast, volume, sharpness, color preset, RGB gain, input source, profiles, power off",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "MsiPanel.qml" },
   "barWidget": {
     "displayName": "MSI MAG321UP OLED",
-    "description": "Brightness, contrast, volume, color preset and input source popup",
+    "description": "Brightness, contrast, volume, color preset, input source, profiles and power off popup",
     "category": "Hardware",
     "allowMultiple": false,
     "defaultSection": "right"
