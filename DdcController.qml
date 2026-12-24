@@ -42,6 +42,9 @@ Item {
   property var confirmed: ({})
   property var availability: ({})
   property int generation: 0
+  // Monotonic id for each ddcutil run; late callbacks from a timed-out or
+  // replaced run are ignored instead of completing the current one.
+  property int processGeneration: 0
   property string refreshQueued: "" // "", "brightness", or "full"; full wins
   property bool componentCompleted: false
 
@@ -272,7 +275,12 @@ Item {
     } else {
       args.push("--bus", root.bus)
     }
-    args.push("--noverify", "setvcp", Model.hex(code), String(value))
+    // Level writes let ddcutil verify the readback so monitor-rejected writes
+    // (OSD lock, HDR) exit non-zero and roll back. Presets map write codes to
+    // different read codes, input blanks the panel, and power-off has no
+    // readback, so those keep --noverify.
+    if (!Model.verifyWrite(code)) args.push("--noverify")
+    args.push("setvcp", Model.hex(code), String(value))
     root.inflightCode = code
     root.runProcess("write", args, "", code, value)
   }
@@ -340,7 +348,14 @@ Item {
     root.refreshQueued = "full"
   }
 
-  function finishRead(out, mode) {
+  function finishRead(out, mode, ok) {
+    // A crashed or non-zero ddcutil can still print partial VCP lines. Treat
+    // that as a failed read instead of marking the missing controls unavailable
+    // under status "ready".
+    if (!ok) {
+      root.readFailed()
+      return
+    }
     const parsed = Model.parseBrief(out)
     const names = mode === "brightness" ? ["brightness"] : root.fields
     let any = false
@@ -350,10 +365,11 @@ Item {
       root.readFailed()
       return
     }
-    const was = root.status
     root.applyRead(parsed, mode)
     root.status = "ready"
-    if (was !== "ready") root.lastError = ""
+    // A successful read clears any stale error from earlier attempts; failed
+    // reads return above with their own freshly reported error intact.
+    root.lastError = ""
   }
 
   function finishWrite(ok, code, value) {
@@ -381,7 +397,48 @@ Item {
     root.requestRead(true)
   }
 
+  function markProcessMissing() {
+    root.status = "missing"
+    root.lastError = "ddcutil not found or failed to start"
+    root.dropWrites()
+    root.rollbackAll()
+    root.availability = ({})
+  }
+
+  function failProcessStart() {
+    if (proc.handled) return
+    proc.handled = true
+    proc.mode = ""
+    root.processGeneration++
+    processWatchdog.stop()
+    root.markProcessMissing()
+    root.pump()
+  }
+
+  function processTimedOut() {
+    if (proc.mode === "" || proc.handled) return
+    const mode = proc.mode
+    proc.handled = true
+    proc.mode = ""
+    root.processGeneration++
+    processWatchdog.stop()
+    root.lastError = "DDC/CI timed out"
+    if (mode === "write") {
+      root.dropWrites()
+      root.rollbackAll()
+      root.refreshQueued = "full"
+    } else if (mode === "read") {
+      root.status = "silent"
+    } else if (mode === "detect") {
+      root.status = "missing"
+    }
+    proc.running = false
+    root.pump()
+  }
+
   function runProcess(mode, args, readMode, code, value) {
+    root.processGeneration++
+    proc.runId = root.processGeneration
     proc.mode = mode
     proc.readMode = readMode
     proc.writeCode = code
@@ -392,19 +449,30 @@ Item {
     proc.exitCode = 0
     proc.exitStatus = 0
     proc.handled = false
-    proc.command = args
+    // Run through sh so a missing or non-executable ddcutil exits 126/127 and
+    // fires onExited instead of leaving the process stuck with no result.
+    proc.command = args.length > 0 && args[0] === "ddcutil"
+      ? ["/bin/sh", "-c", 'exec ddcutil "$@"', "ddcutil"].concat(args.slice(1))
+      : args
     proc.running = true
+    processWatchdog.restart()
   }
 
   function maybeFinishProcess() {
     if (proc.handled || !proc.outDone || !proc.processExited) return
+    if (proc.runId !== root.processGeneration) return
     proc.handled = true
+    processWatchdog.stop()
     const mode = proc.mode
     const out = String(stdout.text || "")
     const ok = proc.exitCode === 0 && proc.exitStatus === 0
-    if (proc.procGen === root.generation) {
+    const currentTarget = proc.procGen === root.generation
+    if (currentTarget && (proc.exitCode === 126 || proc.exitCode === 127)
+        && proc.exitStatus === 0) {
+      root.markProcessMissing()
+    } else if (currentTarget) {
       if (mode === "detect") root.finishDetect(out, ok)
-      else if (mode === "read") root.finishRead(out, proc.readMode)
+      else if (mode === "read") root.finishRead(out, proc.readMode, ok)
       else if (mode === "write") root.finishWrite(ok, proc.writeCode, proc.writeValue)
     }
     proc.mode = ""
@@ -458,6 +526,13 @@ Item {
   }
 
   Timer {
+    id: processWatchdog
+    interval: 15000
+    repeat: false
+    onTriggered: root.processTimedOut()
+  }
+
+  Timer {
     interval: 60000
     repeat: true
     running: !root.opened && root.bus !== ""
@@ -475,6 +550,7 @@ Item {
     property int writeCode: -1
     property int writeValue: 0
     property int procGen: 0
+    property int runId: 0
     property bool outDone: false
     property bool processExited: false
     property bool handled: false
@@ -484,16 +560,22 @@ Item {
       id: stdout
       waitForEnd: true
       onStreamFinished: {
+        if (proc.runId !== root.processGeneration) return
         proc.outDone = true
         root.maybeFinishProcess()
       }
     }
     onExited: function(code, status) {
+      if (proc.runId !== root.processGeneration) return
       proc.exitCode = code
       proc.exitStatus = status
       proc.processExited = true
       root.maybeFinishProcess()
     }
-    onRunningChanged: if (!running) root.pump()
+    onRunningChanged: {
+      if (running) return
+      if (!proc.handled && proc.mode !== "" && !proc.processExited) root.failProcessStart()
+      root.pump()
+    }
   }
 }

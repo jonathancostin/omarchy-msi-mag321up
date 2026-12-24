@@ -83,6 +83,7 @@ Panel {
   property bool powerArmed: false
 
   // Saved profile state, persisted outside the shell's own settings file.
+  readonly property string profileCategory: "jonathancostin.msi-mag321up"
   readonly property string profilesPath: Quickshell.statePath("jonathancostin.msi-mag321up-profiles.ini")
   readonly property var profileActions: [
     { id: "day", label: "Day" },
@@ -126,9 +127,18 @@ Panel {
 
   Core.Settings {
     id: profileSettings
-    category: "jonathancostin.msi-mag321up"
+    category: root.profileCategory
     location: root.profilesPath !== "" ? "file://" + root.profilesPath : ""
     Component.onCompleted: root.loadCustomProfile()
+  }
+
+  // Reads the profile file from disk so saves are verified against what
+  // actually persisted, not QSettings' cached in-memory value.
+  FileView {
+    id: profileFile
+    path: root.profilesPath
+    blockLoading: true
+    printErrors: false
   }
 
   function refresh() { ddc.refresh() }
@@ -267,10 +277,15 @@ Panel {
       if (!root.fieldAvailable(fields[i])) return fields[i] + " unavailable"
     const p = root.currentProfile()
     if (p === null) return "current values are not a valid profile"
+    // Initialize FileView's path binding before the first reload; then wait for
+    // the reload job so the readback reflects what sync() actually wrote.
+    profileFile.text()
     profileSettings.setValue("custom", JSON.stringify(p))
     profileSettings.sync()
+    profileFile.reload()
+    profileFile.waitForJob()
     const stored = Model.profile("custom",
-      root.parseStored(profileSettings.value("custom", "")))
+      root.parseStored(Model.parseIniValue(profileFile.text(), root.profileCategory, "custom")))
     if (!root.sameProfile(stored, p)) return "could not save custom profile"
     root.customProfile = stored
     return ""

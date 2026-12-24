@@ -20,6 +20,16 @@ var READ_CODES = [VCP.brightness, VCP.contrast, VCP.preset, VCP.red, VCP.green,
 
 var POWER_OFF = 0x05
 
+// Continuous VCP codes whose readback matches the written value. ddcutil can
+// verify these writes itself; presets map write codes to different read codes,
+// input blanks the panel, and power-off has no readback.
+var LEVEL_CODES = [VCP.brightness, VCP.contrast, VCP.volume, VCP.sharpness,
+                   VCP.red, VCP.green, VCP.blue]
+
+function verifyWrite(code) {
+  return LEVEL_CODES.indexOf(Number(code)) >= 0
+}
+
 // The MAG321UP's 0x14 doesn't follow MCCS. Each written code puts the OSD's
 // Color Temperature on a different setting than its MCCS name, and reading it
 // back returns a third code. Mapped on firmware 0.1 by writing each code and
@@ -226,6 +236,41 @@ function takeNext(pending) {
   return null
 }
 
+// Reads one QSettings-style INI value written under [section]. QSettings
+// quotes strings containing JSON punctuation and escapes embedded quotes and
+// backslashes; returns null when the section or key is absent.
+function parseIniValue(text, section, key) {
+  if (typeof text !== "string") return null
+  var lines = text.split(/\r?\n/)
+  var current = ""
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim()
+    if (line === "" || line.charAt(0) === ";" || line.charAt(0) === "#") continue
+    if (line.charAt(0) === "[" && line.charAt(line.length - 1) === "]") {
+      current = line.slice(1, -1)
+      continue
+    }
+    if (current !== section) continue
+    var eq = line.indexOf("=")
+    if (eq < 0 || line.slice(0, eq).trim() !== key) continue
+    var raw = line.slice(eq + 1).trim()
+    if (raw.length < 2 || raw.charAt(0) !== '"' || raw.charAt(raw.length - 1) !== '"')
+      return raw
+    var out = ""
+    for (var j = 1; j < raw.length - 1; j++) {
+      var c = raw.charAt(j)
+      if (c !== "\\" || j + 1 >= raw.length - 1) { out += c; continue }
+      var next = raw.charAt(++j)
+      if (next === "n") out += "\n"
+      else if (next === "r") out += "\r"
+      else if (next === "t") out += "\t"
+      else out += next
+    }
+    return out
+  }
+  return null
+}
+
 // Returns a validated profile with only its whitelisted fields, or null.
 // Day and evening have no RGB; custom keeps RGB only for the custom preset.
 function profile(name, custom) {
@@ -253,8 +298,10 @@ function profile(name, custom) {
 if (typeof module !== "undefined") {
   module.exports = { VCP: VCP, READ_CODES: READ_CODES, POWER_OFF: POWER_OFF, PRESETS: PRESETS,
                      PRESET_CUSTOM: PRESET_CUSTOM, presetFromRead: presetFromRead, presetWrite: presetWrite,
+                     LEVEL_CODES: LEVEL_CODES, verifyWrite: verifyWrite,
                      INPUTS: INPUTS, inputsFor: inputsFor, clamp: clamp, hex: hex,
                      readArgs: readArgs, parseLevel: parseLevel, parseBrief: parseBrief,
                      parseDetect: parseDetect, pickBus: pickBus, labelFor: labelFor, step: step,
-                     resolve: resolve, profile: profile, enqueue: enqueue, takeNext: takeNext }
+                     resolve: resolve, profile: profile, parseIniValue: parseIniValue,
+                     enqueue: enqueue, takeNext: takeNext }
 }

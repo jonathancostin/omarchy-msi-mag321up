@@ -59,6 +59,12 @@ a.deepStrictEqual(M.parseBrief('VCP 10 C 40oops 100\nVCP 60 SNC x12oops\nVCP 12 
 a.deepStrictEqual(M.readArgs(), ['10', '12', '14', '16', '18', '1a', '60', '62', '87'], 'full read')
 a.deepStrictEqual(M.readArgs(true), ['10'], 'compact idle read is brightness only')
 
+// Level writes let ddcutil verify the readback; preset/input/power cannot.
+for (const code of [0x10, 0x12, 0x62, 0x87, 0x16, 0x18, 0x1a])
+  a.strictEqual(M.verifyWrite(code), true, `level code ${M.hex(code)} is verified`)
+for (const code of [0x14, 0x60, 0xd6])
+  a.strictEqual(M.verifyWrite(code), false, `code ${M.hex(code)} is not verified`)
+
 a.strictEqual(M.parseLevel(0, 100), 0)
 a.strictEqual(M.parseLevel(100, 100), 100)
 a.strictEqual(M.parseLevel('70', 100), 70)
@@ -149,6 +155,24 @@ for (const bad of [null, undefined, 'custom', {},
                    { brightness: 55, contrast: 65, preset: 'custom', red: 101, green: 90, blue: 75 },
                    { brightness: 55, contrast: 65, preset: 'custom', red: '80x', green: 90, blue: 75 }])
   a.strictEqual(M.profile('custom', bad), null, 'invalid custom profile is rejected')
+
+// QSettings writes profile JSON with embedded quotes escaped inside a quoted
+// INI value; a disk readback must recover the exact stored profile.
+const profileIni = '[jonathancostin.msi-mag321up]\n' +
+  'custom="{\\"brightness\\":55,\\"contrast\\":65,\\"preset\\":\\"custom\\",\\"red\\":80,\\"green\\":90,\\"blue\\":75}"\n'
+const profileRaw = M.parseIniValue(profileIni, 'jonathancostin.msi-mag321up', 'custom')
+a.strictEqual(profileRaw,
+  '{"brightness":55,"contrast":65,"preset":"custom","red":80,"green":90,"blue":75}',
+  'QSettings INI value unescapes to the stored JSON')
+a.deepStrictEqual(M.profile('custom', JSON.parse(profileRaw)),
+  { brightness: 55, contrast: 65, preset: 'custom', red: 80, green: 90, blue: 75 },
+  'disk readback parses back into the saved profile')
+a.strictEqual(M.parseIniValue(profileIni, 'other', 'custom'), null, 'wrong section')
+a.strictEqual(M.parseIniValue(profileIni, 'jonathancostin.msi-mag321up', 'missing'), null, 'missing key')
+a.strictEqual(M.parseIniValue('', 'jonathancostin.msi-mag321up', 'custom'), null, 'empty file')
+a.strictEqual(M.parseIniValue(null, 'jonathancostin.msi-mag321up', 'custom'), null, 'no file text')
+a.strictEqual(M.parseIniValue('[s]\r\nk=plain=value\r\n', 's', 'k'), 'plain=value', 'unquoted CRLF value')
+a.strictEqual(M.parseIniValue('[s]\nk="a\\\\b\\"c\\nd"\n', 's', 'k'), 'a\\b"c\nd', 'escaped backslash, quote and newline')
 
 let q = M.enqueue({}, 0x10, 40)
 q = M.enqueue(q, 0x12, 60)
