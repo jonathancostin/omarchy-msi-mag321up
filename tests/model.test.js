@@ -56,8 +56,38 @@ VCP 87 ERR
 a.deepStrictEqual(M.parseBrief('VCP 10 C 40 100\nVCP 12 C abc 100\nVCP 14 CNC x00 x0b x00\nVCP 60 SNC xzz\n'), { 0x10: 40 }, 'malformed and truncated replies are skipped')
 a.deepStrictEqual(M.parseBrief('VCP 10 C 40oops 100\nVCP 60 SNC x12oops\nVCP 12 C 50 100\n'), { 0x12: 50 }, 'malformed numeric prefixes are skipped')
 
+// ddcutil exits 1 when any requested VCP code returns ERR. Every missing code
+// must have an explicit VCP XX ERR line; a truncated reply is not a valid
+// partial-availability read.
+const partial = M.parseBriefReport(`VCP 10 C 65 100
+VCP 12 ERR
+VCP 14 CNC x00 x0b x00 x01
+VCP 16 C 100 100
+VCP 18 ERR
+VCP 1A C 95 100
+VCP 60 SNC x12
+VCP 62 ERR
+VCP 87 ERR
+`)
+a.deepStrictEqual(partial.values, { 0x10: 65, 0x14: 1, 0x16: 100, 0x1a: 95, 0x60: 0x12 }, 'partial values')
+a.deepStrictEqual(partial.errors, { 0x12: true, 0x18: true, 0x62: true, 0x87: true }, 'explicit ERR codes')
+a.deepStrictEqual(M.missingBriefCodes(partial, M.readArgs()), [], 'every missing code explicitly reported ERR')
+const truncated = M.parseBriefReport('VCP 10 C 70 100\nVCP 12 C 60 100\n')
+a.deepStrictEqual(M.missingBriefCodes(truncated, M.readArgs()),
+  ['14', '16', '18', '1a', '60', '62', '87'], 'truncated non-zero output reports missing codes')
+a.deepStrictEqual(M.missingBriefCodes(M.parseBriefReport('VCP 10 C 40 100\nVCP 12 C abc 100\n'), M.readArgs()),
+  ['12', '14', '16', '18', '1a', '60', '62', '87'], 'malformed reply is not an explicit ERR')
+a.deepStrictEqual(M.missingBriefCodes(M.parseBriefReport('VCP 10 C 70 100\nVCP 12 ERR\n'), ['10']), [],
+  'brightness-only read ignores unrelated requested codes')
+
 a.deepStrictEqual(M.readArgs(), ['10', '12', '14', '16', '18', '1a', '60', '62', '87'], 'full read')
 a.deepStrictEqual(M.readArgs(true), ['10'], 'compact idle read is brightness only')
+
+// Level writes let ddcutil verify the readback; preset/input/power cannot.
+for (const code of [0x10, 0x12, 0x62, 0x87, 0x16, 0x18, 0x1a])
+  a.strictEqual(M.verifyWrite(code), true, `level code ${M.hex(code)} is verified`)
+for (const code of [0x14, 0x60, 0xd6])
+  a.strictEqual(M.verifyWrite(code), false, `code ${M.hex(code)} is not verified`)
 
 a.strictEqual(M.parseLevel(0, 100), 0)
 a.strictEqual(M.parseLevel(100, 100), 100)
@@ -149,6 +179,24 @@ for (const bad of [null, undefined, 'custom', {},
                    { brightness: 55, contrast: 65, preset: 'custom', red: 101, green: 90, blue: 75 },
                    { brightness: 55, contrast: 65, preset: 'custom', red: '80x', green: 90, blue: 75 }])
   a.strictEqual(M.profile('custom', bad), null, 'invalid custom profile is rejected')
+
+// QSettings writes profile JSON with embedded quotes escaped inside a quoted
+// INI value; a disk readback must recover the exact stored profile.
+const profileIni = '[jonathancostin.msi-mag321up]\n' +
+  'custom="{\\"brightness\\":55,\\"contrast\\":65,\\"preset\\":\\"custom\\",\\"red\\":80,\\"green\\":90,\\"blue\\":75}"\n'
+const profileRaw = M.parseIniValue(profileIni, 'jonathancostin.msi-mag321up', 'custom')
+a.strictEqual(profileRaw,
+  '{"brightness":55,"contrast":65,"preset":"custom","red":80,"green":90,"blue":75}',
+  'QSettings INI value unescapes to the stored JSON')
+a.deepStrictEqual(M.profile('custom', JSON.parse(profileRaw)),
+  { brightness: 55, contrast: 65, preset: 'custom', red: 80, green: 90, blue: 75 },
+  'disk readback parses back into the saved profile')
+a.strictEqual(M.parseIniValue(profileIni, 'other', 'custom'), null, 'wrong section')
+a.strictEqual(M.parseIniValue(profileIni, 'jonathancostin.msi-mag321up', 'missing'), null, 'missing key')
+a.strictEqual(M.parseIniValue('', 'jonathancostin.msi-mag321up', 'custom'), null, 'empty file')
+a.strictEqual(M.parseIniValue(null, 'jonathancostin.msi-mag321up', 'custom'), null, 'no file text')
+a.strictEqual(M.parseIniValue('[s]\r\nk=plain=value\r\n', 's', 'k'), 'plain=value', 'unquoted CRLF value')
+a.strictEqual(M.parseIniValue('[s]\nk="a\\\\b\\"c\\nd"\n', 's', 'k'), 'a\\b"c\nd', 'escaped backslash, quote and newline')
 
 let q = M.enqueue({}, 0x10, 40)
 q = M.enqueue(q, 0x12, 60)
