@@ -292,6 +292,7 @@ Panel {
   }
 
   function setProfileMessage(text, isError) {
+    if (!root.opened) return
     root.profileMessage = text
     root.profileMessageError = !!isError
     if (!isError && text !== "") profileMessageTimer.restart()
@@ -477,8 +478,9 @@ Panel {
   }
 
   // The host owns the "jonathancostin.msi-mag321up" target (open/close/toggle);
-  // state and set live on their own target.
-  IpcHandler {
+  // state and set live on their own target. ShellIpc coordinates copies across
+  // monitors and reloads so only the first live one answers.
+  ShellIpc {
     target: "jonathancostin.msi-mag321up.monitor"
     function state(): string { return root.stateJson() }
     function refresh(): void { root.refresh() }
@@ -498,15 +500,15 @@ Panel {
   onReadyChanged: if (!root.ready) root.powerArmed = false
   onOpenedChanged: {
     if (root.opened) {
-      profileMessageTimer.stop()
-      root.profileMessage = ""
-      root.profileMessageError = false
       root.cursorActive = false
       root.cursorRow = "brightness"
       root.inputCursor = root.input
       root.profileCursor = 0
     } else {
       root.powerArmed = false
+      profileMessageTimer.stop()
+      root.profileMessage = ""
+      root.profileMessageError = false
     }
   }
 
